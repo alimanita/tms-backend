@@ -17,10 +17,6 @@ import com.transport.tms.service.fleet.PleinCarburantService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.multipart.MultipartFile;
@@ -29,7 +25,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
@@ -38,7 +33,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class BatchTicketOcrServiceImpl implements BatchTicketOcrService {
 
-    @Value("${anthropic.api-key:}")
+    @Value("${anthropic.api-key:${tms.anthropic.api-key:}}")
     private String anthropicApiKey;
 
     @Value("${tms.anthropic.model:claude-haiku-4-5-20251001}")
@@ -87,134 +82,72 @@ public class BatchTicketOcrServiceImpl implements BatchTicketOcrService {
     }
 
     private BatchTicketItemResult analyzeSingleTicket(MultipartFile file, int index) throws Exception {
-        String base64Image = Base64.getEncoder().encodeToString(file.getBytes());
         String mimeType = file.getContentType();
         boolean isPdf = "application/pdf".equalsIgnoreCase(mimeType);
         if (mimeType == null || (!mimeType.startsWith("image/") && !isPdf)) {
             mimeType = "image/jpeg";
         }
 
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set("x-api-key", anthropicApiKey);
-        headers.set("anthropic-version", "2023-06-01");
-        if (isPdf) {
-            headers.set("anthropic-beta", "pdfs-2024-09-25");
-        }
-
-        Map<String, Object> source = new HashMap<>();
-        source.put("type", "base64");
-        source.put("media_type", isPdf ? "application/pdf" : mimeType);
-        source.put("data", base64Image);
-
-        Map<String, Object> fileContent = new HashMap<>();
-        fileContent.put("type", isPdf ? "document" : "image");
-        fileContent.put("source", source);
-
-        int currentYear = java.time.LocalDate.now().getYear();
+        int currentYear = LocalDate.now().getYear();
         String prompt = "Analyse ce document (ticket de péage, de carburant ou autre) et renvoie UNIQUEMENT un objet JSON valide, sans markdown, avec exactement ces clés :\n" +
-                "- 'documentType' : 'PEAGE' si c'est un ticket de péage/autoroute (mentions: gare, péage, autoroute, ASF, VINCI, SANEF, APRR, ADM, Toll Collect, Einbuchungsbeleg, etc.), 'CARBURANT' si c'est un ticket de carburant/essence (mentions: litres, liters, diesel, essence, station, gazole, pompe, etc.), 'UNKNOWN' sinon.\n" +
+                AnthropicOcrSupport.ORIENTATION_FIELD_INSTRUCTION +
+                "- 'documentType' : 'PEAGE' si c'est un ticket de péage/autoroute (mentions: gare, péage, autoroute, ASF, VINCI, COFIROUTE, SANEF, APRR, ADM, Toll Collect, Einbuchungsbeleg, PEDAGGIO, ATTESTATO DI TRANSITO, USCITA, ENTRATA, AUTOSTRADE, TELEPASS, ITP, PEAJE, etc.), " +
+                "'CARBURANT' si c'est un ticket de carburant/essence (mentions: litres, liters, litri, diesel, essence, station, gazole, gasoil, gasolio, pompe, SP95, SP98, AdBlue, TotalEnergies, Shell, BP, Eni, Q8, etc.), 'UNKNOWN' sinon.\n" +
                 "- 'typeConfidence' : 'HIGH' si tu es certain du type (indices clairs), 'LOW' si tu as un doute.\n" +
-                "- 'operationDate' : la date de la transaction/opération au format YYYY-MM-DD. RÈGLES STRICTES SUR LA DATE :\n" +
-                "  1) Lis l'année exacte imprimée sur le ticket. Si le ticket indique '2024' ou '/24', l'année est 2024. N'utilise l'année en cours " + currentYear + " QUE si l'année est totalement absente du ticket.\n" +
-                "  2) Ne confonds pas le jour et le mois (en France/Europe, format DD/MM/YYYY : le 04/09/24 est le 4 septembre 2024 => '2024-09-04').\n" +
-                "  3) Ignore les dates de péremption, de carte bancaire, d'impression ultérieure. Ne retiens QUE la date du paiement/passage.\n" +
+                "- 'rawDate' : recopie CARACTÈRE PAR CARACTÈRE la date EXACTE de la transaction/paiement telle qu'imprimée sur le ticket (ex: '11/12/2026', '07/12/2026', '12.11.26'), SANS la reformater ni inverser jour/mois. Si aucune date n'est lisible, mets null.\n" +
+                "- 'operationDate' : la date de la transaction/opération convertie au format YYYY-MM-DD. RÈGLES STRICTES SUR LA DATE :\n" +
+                "  1) Lis l'année exacte imprimée chiffre par chiffre (ne devine jamais l'année et distingue bien '6', '5', '4', '8'). Si un numéro de ticket/transaction commence par YYYYMMDD (ex: 20261207...), vérifie la cohérence avec la date imprimée. N'utilise l'année en cours " + currentYear + " QUE si l'année est totalement absente du ticket.\n" +
+                "  2) FORMAT EUROPÉEN STRICT (DD/MM/YYYY) : le premier nombre est TOUJOURS le JOUR, le second est le MOIS, le troisième est l'ANNÉE (ex: '11/12/" + currentYear + "' = 11 décembre " + currentYear + " => '" + currentYear + "-12-11', et '12/11/" + currentYear + "' = 12 novembre " + currentYear + " => '" + currentYear + "-11-12').\n" +
+                "  3) En cas de ticket d'autoroute avec Entrée (ENTRATA) et Sortie (USCITA), retiens la date de SORTIE / PAIEMENT ('USCITA', 'DATA e ORA', 'Date:'). Ignore 'Non Rilevabile' et les dates de validité/expiration de carte bancaire.\n" +
                 "  4) Si aucune date n'est présente, mets null.\n" +
                 "- 'operationTime' : l'heure de la transaction au format HH:mm. Si absente, mets '00:00'.\n" +
-                "- 'dateConfidence' : 'HIGH' si la date de transaction est claire et certaine, 'LOW' si plusieurs dates ambiguës, 'NONE' si aucune date détectée.\n" +
+                "- 'dateConfidence' : 'HIGH' si la date de transaction est claire et certaine, 'LOW' si plusieurs dates ambiguës ou chiffres flous, 'NONE' si aucune date détectée.\n" +
                 "- 'dateWarning' : message explicatif en français si dateConfidence est LOW ou NONE, null sinon.\n" +
-                "- 'amountTTC' : montant TTC total payé (nombre décimal avec point), null si non trouvé.\n" +
+                "- 'amountTTC' : montant TTC total payé (nombre décimal avec point, ex: 8.90 ou 3.40), null si non trouvé.\n" +
                 "- 'amountHT' : montant HT (nombre), null si non trouvé.\n" +
                 "- 'tvaRate' : taux TVA en % (nombre, ex: 20.0), null si non trouvé.\n" +
                 "- 'tvaAmount' : montant TVA (nombre), null si non trouvé.\n" +
-                "- 'gareEntree' : gare d'entrée (chaîne), null si non trouvé (uniquement pour PEAGE).\n" +
-                "- 'gareSortie' : gare de sortie (chaîne), null si non trouvé (uniquement pour PEAGE).\n" +
-                "- 'receiptNumber' : le numéro UNIQUE d'identification du ticket. C'est le champ le plus important pour éviter les doublons. RÈGLES STRICTES :\n" +
-                "  1) Cherche sous les libellés : 'N° de ticket', 'N. de ticket', 'N. de transac.', 'N° transaction', 'Ticket No', 'Ticket Nr', 'Bon n°', 'Reçu n°', 'FCx', 'Code hash', 'N° facture', 'Einbuchungsnummer', 'Booking ref', 'N° passage'.\n" +
+                "- 'gareEntree' : gare d'entrée / ENTRATA (chaîne, ignore 'Non Rilevabile'), null si non trouvé (uniquement pour PEAGE).\n" +
+                "- 'gareSortie' : gare de sortie / USCITA (chaîne), null si non trouvé (uniquement pour PEAGE).\n" +
+                "- 'receiptNumber' : le numéro UNIQUE d'identification du ticket. RÈGLES STRICTES :\n" +
+                "  1) Cherche sous les libellés : 'N° de ticket', 'N. de ticket', 'N. de transac.', 'N° transaction', 'TICKET A CONSERVER' (numéro juste en dessous), 'Tr:', 'Ticket No', 'Ticket Nr', 'Bon n°', 'Reçu n°', 'FCx', 'Code hash', 'N° facture', 'Einbuchungsnummer', 'Booking ref', 'N° passage', ou le numéro de code-barres si aucun autre numéro de reçu n'est présent.\n" +
                 "  2) Lis chaque caractère UN PAR UN de gauche à droite SANS sauter ni doubler aucun caractère.\n" +
-                "  3) Recopie EXACTEMENT la chaîne lisible. Ex: 'N° de ticket : 112000015067' => '112000015067', 'N. de transac.: 1313/5395660' => '1313/5395660'.\n" +
-                "  4) Si aucun numéro n'est visible, mets null.\n" +
-                "- 'operatorName' : société opérateur (ex: ASF, VINCI, Total, TotalEnergies, Shell, CAMPSA, ADM, Afriquia, Toll Collect, etc.), null si non trouvé.\n" +
+                "  3) Si aucun numéro n'est visible, mets null.\n" +
+                "- 'operatorName' : société opérateur (ex: ASF, VINCI, COFIROUTE, ITP S.p.A., Autostrade, TotalEnergies, Shell, CAMPSA, ADM, Afriquia, Toll Collect, etc.), null si non trouvé.\n" +
                 "- 'quantityLiters' : quantité de carburant en litres (nombre), null si non trouvé (uniquement pour CARBURANT).\n" +
                 "- 'pricePerLiter' : prix par litre (nombre), null si non trouvé (uniquement pour CARBURANT).\n" +
                 "- 'fuelType' : type de carburant ('DIESEL', 'ESSENCE', 'GPL', 'ELECTRIQUE'), null si non trouvé (uniquement pour CARBURANT).";
 
-        Map<String, Object> textContent = new HashMap<>();
-        textContent.put("type", "text");
-        textContent.put("text", prompt);
+        AnthropicOcrSupport.ExtractionResult extraction = AnthropicOcrSupport.extractWithAutoOrientation(
+                restTemplate, objectMapper, anthropicApiKey, anthropicModel,
+                file.getBytes(), mimeType, isPdf, prompt);
+        JsonNode json = extraction.json;
 
-        Map<String, Object> message = new HashMap<>();
-        message.put("role", "user");
-        message.put("content", List.of(fileContent, textContent));
+        String docType = Optional.ofNullable(AnthropicOcrSupport.getTextNode(json, "documentType"))
+                .orElse("UNKNOWN").toUpperCase();
+        String typeConfidence = Optional.ofNullable(AnthropicOcrSupport.getTextNode(json, "typeConfidence"))
+                .orElse("LOW").toUpperCase();
 
-        Map<String, Object> body = new HashMap<>();
-        body.put("model", anthropicModel);
-        body.put("max_tokens", 1024);
-        body.put("messages", List.of(message));
-
-        HttpEntity<Map<String, Object>> requestEntity = new HttpEntity<>(body, headers);
-
-        ResponseEntity<String> response = restTemplate.postForEntity(
-                "https://api.anthropic.com/v1/messages",
-                requestEntity,
-                String.class
+        AnthropicOcrSupport.DateResolution dateRes = AnthropicOcrSupport.resolveAndVerifyDate(
+                restTemplate, objectMapper, anthropicApiKey, anthropicModel,
+                extraction.uprightImageBytes,
+                AnthropicOcrSupport.getTextNode(json, "rawDate"),
+                AnthropicOcrSupport.getTextNode(json, "operationDate"),
+                AnthropicOcrSupport.getTextNode(json, "operationTime"),
+                AnthropicOcrSupport.getTextNode(json, "dateConfidence"),
+                AnthropicOcrSupport.getTextNode(json, "dateWarning")
         );
 
-        JsonNode rootNode = objectMapper.readTree(response.getBody());
-        String assistantReply = rootNode.path("content").get(0).path("text").asText();
-        assistantReply = assistantReply.replaceAll("(?s)^```json\\s*", "").replaceAll("(?s)\\s*```$", "").trim();
+        String dateConfidence = dateRes.confidence;
+        String dateWarning = dateRes.warning;
+        String isoDateTimeStr = (dateRes.date != null)
+                ? LocalDateTime.of(dateRes.date, dateRes.time).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                : null;
 
-        JsonNode json = objectMapper.readTree(assistantReply);
-
-        String docType = json.path("documentType").asText("UNKNOWN").toUpperCase();
-        String typeConfidence = json.path("typeConfidence").asText("LOW").toUpperCase();
-        String dateConfidence = json.path("dateConfidence").asText("NONE").toUpperCase();
-        String dateWarning = json.path("dateWarning").asText(null);
-
-        // Date extraction & validation logic
-        String rawDateStr = json.path("operationDate").asText(null);
-        String rawTimeStr = json.path("operationTime").asText("00:00");
-        String isoDateTimeStr = null;
-
-        if (rawDateStr != null && !rawDateStr.isEmpty() && !"null".equalsIgnoreCase(rawDateStr)) {
-            try {
-                LocalDate date = ReceiptOcrServiceImpl.parseDateString(rawDateStr);
-                if (date == null) {
-                    throw new IllegalArgumentException("Format de date non reconnu: " + rawDateStr);
-                }
-                LocalTime time = LocalTime.MIDNIGHT;
-                try {
-                    time = LocalTime.parse(rawTimeStr, DateTimeFormatter.ofPattern("HH:mm"));
-                } catch (Exception te) {
-                    try {
-                        time = LocalTime.parse(rawTimeStr, DateTimeFormatter.ofPattern("HH:mm:ss"));
-                    } catch (Exception ignored) {}
-                }
-                LocalDateTime ldt = LocalDateTime.of(date, time);
-
-                // Date consistency checks
-                if (date.isAfter(LocalDate.now())) {
-                    dateConfidence = "LOW";
-                    dateWarning = (dateWarning != null ? dateWarning + " | " : "") + "Date dans le futur détectée (" + rawDateStr + ").";
-                } else if (date.isBefore(LocalDate.of(2010, 1, 1))) {
-                    dateConfidence = "LOW";
-                    dateWarning = (dateWarning != null ? dateWarning + " | " : "") + "Date trop ancienne détectée (" + rawDateStr + ").";
-                }
-
-                isoDateTimeStr = ldt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-            } catch (Exception e) {
-                dateConfidence = "NONE";
-                dateWarning = "Impossible de parser la date d'opération: " + rawDateStr;
-            }
-        } else {
-            dateConfidence = "NONE";
-            dateWarning = "Aucune date d'opération détectée sur le ticket.";
-        }
-
-        BigDecimal amountTTC = getBigDecimalNode(json, "amountTTC");
-        BigDecimal amountHT = getBigDecimalNode(json, "amountHT");
-        BigDecimal tvaAmount = getBigDecimalNode(json, "tvaAmount");
-        BigDecimal tvaRate = getBigDecimalNode(json, "tvaRate");
+        BigDecimal amountTTC = AnthropicOcrSupport.getBigDecimalNode(json, "amountTTC");
+        BigDecimal amountHT = AnthropicOcrSupport.getBigDecimalNode(json, "amountHT");
+        BigDecimal tvaAmount = AnthropicOcrSupport.getBigDecimalNode(json, "tvaAmount");
+        BigDecimal tvaRate = AnthropicOcrSupport.getBigDecimalNode(json, "tvaRate");
 
         // Compute status
         String processingStatus = "OK";
@@ -237,27 +170,15 @@ public class BatchTicketOcrServiceImpl implements BatchTicketOcrService {
                 .amountHT(amountHT)
                 .tvaAmount(tvaAmount)
                 .tvaRate(tvaRate)
-                .gareEntree(json.path("gareEntree").asText(null))
-                .gareSortie(json.path("gareSortie").asText(null))
-                .receiptNumber(json.path("receiptNumber").asText(null))
-                .societeAutoroute(json.path("operatorName").asText(null))
-                .quantityLiters(getBigDecimalNode(json, "quantityLiters"))
-                .totalCost(amountTTC != null ? amountTTC : getBigDecimalNode(json, "totalCost"))
-                .pricePerLiter(getBigDecimalNode(json, "pricePerLiter"))
-                .fuelType(json.path("fuelType").asText(null))
+                .gareEntree(AnthropicOcrSupport.getTextNode(json, "gareEntree"))
+                .gareSortie(AnthropicOcrSupport.getTextNode(json, "gareSortie"))
+                .receiptNumber(AnthropicOcrSupport.getTextNode(json, "receiptNumber"))
+                .societeAutoroute(AnthropicOcrSupport.getTextNode(json, "operatorName"))
+                .quantityLiters(AnthropicOcrSupport.getBigDecimalNode(json, "quantityLiters"))
+                .totalCost(amountTTC != null ? amountTTC : AnthropicOcrSupport.getBigDecimalNode(json, "totalCost"))
+                .pricePerLiter(AnthropicOcrSupport.getBigDecimalNode(json, "pricePerLiter"))
+                .fuelType(AnthropicOcrSupport.getTextNode(json, "fuelType"))
                 .build();
-    }
-
-    private BigDecimal getBigDecimalNode(JsonNode node, String fieldName) {
-        JsonNode field = node.path(fieldName);
-        if (field.isMissingNode() || field.isNull() || "null".equalsIgnoreCase(field.asText())) {
-            return null;
-        }
-        try {
-            return new BigDecimal(field.asText().replace(",", "."));
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     @Override

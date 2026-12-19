@@ -6,6 +6,7 @@ import com.transport.tms.dto.fleet.request.MissionClotureRequest;
 import com.transport.tms.dto.fleet.request.MissionRequest;
 import com.transport.tms.dto.fleet.response.DepenseMissionResponse;
 import com.transport.tms.dto.fleet.response.MissionResponse;
+import com.transport.tms.dto.fleet.response.MissionSummaryResponse;
 import com.transport.tms.service.fleet.MissionService;
 import com.transport.tms.service.fleet.ReceiptOcrService;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +38,19 @@ public class MissionController implements MissionApi {
             String search
     ) {
         return ResponseEntity.ok(missionService.findAll(pageable, statut, modeExecution, chauffeurIds, vehiculeIds, dateDebut, dateFin, search));
+    }
+
+    @Override
+    public ResponseEntity<MissionSummaryResponse> getSummary(
+            com.transport.tms.domain.entity.fleet.Mission.StatutMission statut,
+            String modeExecution,
+            List<Long> chauffeurIds,
+            List<Long> vehiculeIds,
+            String dateDebut,
+            String dateFin,
+            String search
+    ) {
+        return ResponseEntity.ok(missionService.getSummary(statut, modeExecution, chauffeurIds, vehiculeIds, dateDebut, dateFin, search));
     }
 
     @Override

@@ -53,6 +53,8 @@ public class SecurityConfig {
                                 "/api-docs/**",
                                 "/v3/api-docs/**"
                         ).permitAll()
+                        .requestMatchers("/api/v1/utilisateurs/by-role")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "MANAGER")
                         .requestMatchers("/api/v1/utilisateurs/**", "/api/v1/roles/**")
                         .hasAnyRole("SUPER_ADMIN", "ADMIN")
                         .requestMatchers("/api/v1/financial-entries/**", "/api/v1/finance/**")

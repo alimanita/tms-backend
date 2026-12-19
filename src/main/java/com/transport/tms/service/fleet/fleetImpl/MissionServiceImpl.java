@@ -13,6 +13,7 @@ import com.transport.tms.dto.fleet.request.DepenseMissionRequest;
 import com.transport.tms.dto.fleet.request.MissionRequest;
 import com.transport.tms.dto.fleet.response.DepenseMissionResponse;
 import com.transport.tms.dto.fleet.response.MissionResponse;
+import com.transport.tms.dto.fleet.response.MissionSummaryResponse;
 import com.transport.tms.exception.InvalidOperationException;
 import com.transport.tms.mapper.fleet.MissionMapper;
 import com.transport.tms.repository.fleet.ChauffeurRepository;
@@ -60,6 +61,9 @@ public class MissionServiceImpl implements MissionService {
     private final FileStorageService fileStorageService;
     private final MissionMapper mapper;
     private final com.transport.tms.repository.fleet.DepenseDiverseRepository depenseDiverseRepository;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     private static final int MAX_TENTATIVES_REFERENCE = 5;
 
@@ -335,6 +339,98 @@ public class MissionServiceImpl implements MissionService {
         return mapper.toResponse(findEntityById(id));
     }
 
+    private List<jakarta.persistence.criteria.Predicate> buildMissionPredicates(
+            jakarta.persistence.criteria.Root<Mission> root,
+            jakarta.persistence.criteria.CriteriaQuery<?> query,
+            jakarta.persistence.criteria.CriteriaBuilder cb,
+            Mission.StatutMission statut,
+            String modeExecution,
+            List<Long> chauffeurIds,
+            List<Long> vehiculeIds,
+            String dateDebut,
+            String dateFin,
+            String search
+    ) {
+        List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+
+        if (statut != null) {
+            predicates.add(cb.equal(root.get("statut"), statut));
+        }
+
+        if (modeExecution != null && !modeExecution.isBlank()) {
+            predicates.add(cb.equal(root.get("modeExecution"), com.transport.tms.domain.enums.ModeExecution.valueOf(modeExecution)));
+        }
+
+        if (vehiculeIds != null && !vehiculeIds.isEmpty()) {
+            predicates.add(root.get("vehicule").get("id").in(vehiculeIds));
+        }
+
+        if (chauffeurIds != null && !chauffeurIds.isEmpty()) {
+            var sq = query.subquery(Long.class);
+            var slotRoot = sq.from(com.transport.tms.domain.entity.fleet.MissionChauffeurSlot.class);
+            sq.select(cb.literal(1L)).where(
+                    cb.equal(slotRoot.get("mission"), root),
+                    slotRoot.get("chauffeur").get("id").in(chauffeurIds)
+            );
+            predicates.add(cb.exists(sq));
+        }
+
+        if (dateDebut != null && !dateDebut.isBlank()) {
+            java.time.LocalDateTime start = java.time.LocalDate.parse(dateDebut).atStartOfDay();
+            predicates.add(cb.greaterThanOrEqualTo(root.get("plannedDeparture"), start));
+        }
+
+        if (dateFin != null && !dateFin.isBlank()) {
+            java.time.LocalDateTime end = java.time.LocalDate.parse(dateFin).atTime(23, 59, 59);
+            predicates.add(cb.lessThanOrEqualTo(root.get("plannedDeparture"), end));
+        }
+
+        if (search != null && !search.isBlank()) {
+            String term = search.trim();
+            String searchLike = "%" + term.toLowerCase() + "%";
+
+            List<jakarta.persistence.criteria.Predicate> searchOrs = new ArrayList<>();
+            searchOrs.add(cb.like(cb.lower(root.get("reference")), searchLike));
+            searchOrs.add(cb.like(cb.lower(root.get("title")), searchLike));
+            searchOrs.add(cb.like(cb.lower(root.get("departureLocation")), searchLike));
+            searchOrs.add(cb.like(cb.lower(root.get("arrivalLocation")), searchLike));
+            searchOrs.add(cb.like(root.get("revenue").as(String.class), searchLike));
+            searchOrs.add(cb.like(root.get("montantCommission").as(String.class), searchLike));
+
+            try {
+                java.math.BigDecimal searchNum = new java.math.BigDecimal(term.replace(",", "."));
+                searchOrs.add(cb.equal(root.get("revenue"), searchNum));
+                searchOrs.add(cb.equal(root.get("montantCommission"), searchNum));
+            } catch (Exception ignored) {
+            }
+
+            try {
+                var partnerJoin = root.join("partenaire", jakarta.persistence.criteria.JoinType.LEFT);
+                searchOrs.add(cb.like(cb.lower(partnerJoin.get("nom")), searchLike));
+            } catch (Exception ignored) {
+            }
+
+            try {
+                var sq = query.subquery(Long.class);
+                var slotRoot = sq.from(com.transport.tms.domain.entity.fleet.MissionChauffeurSlot.class);
+                var chauffeurSearchJoin = slotRoot.join("chauffeur", jakarta.persistence.criteria.JoinType.INNER);
+                sq.select(cb.literal(1L)).where(
+                        cb.equal(slotRoot.get("mission"), root),
+                        cb.or(
+                                cb.like(cb.lower(chauffeurSearchJoin.get("nom")), searchLike),
+                                cb.like(cb.lower(chauffeurSearchJoin.get("prenom")), searchLike)
+                        )
+                );
+                searchOrs.add(cb.exists(sq));
+            } catch (Exception ignored) {
+            }
+
+            predicates.add(cb.or(searchOrs.toArray(new jakarta.persistence.criteria.Predicate[0])));
+        }
+
+        return predicates;
+    }
+
     @Override
     @Transactional(readOnly = true)
     public Page<MissionResponse> findAll(
@@ -354,95 +450,98 @@ public class MissionServiceImpl implements MissionService {
                     "Accès réservé aux rôles de gestion. Utilisez /fleet/missions/chauffeur/{chauffeurId} pour vos propres missions.");
         }
 
+        Pageable effectivePageable = pageable.getSort().isSorted()
+                ? pageable
+                : org.springframework.data.domain.PageRequest.of(
+                        pageable.getPageNumber(),
+                        pageable.getPageSize(),
+                        org.springframework.data.domain.Sort.by(
+                                org.springframework.data.domain.Sort.Direction.DESC, "plannedDeparture"));
+
         org.springframework.data.jpa.domain.Specification<Mission> spec = (root, query, cb) -> {
-            List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
-
-            if (statut != null) {
-                predicates.add(cb.equal(root.get("statut"), statut));
-            }
-
-            if (modeExecution != null && !modeExecution.isBlank()) {
-                predicates.add(cb.equal(root.get("modeExecution"), com.transport.tms.domain.enums.ModeExecution.valueOf(modeExecution)));
-            }
-
-            if (vehiculeIds != null && !vehiculeIds.isEmpty()) {
-                predicates.add(root.get("vehicule").get("id").in(vehiculeIds));
-            }
-
-            if (chauffeurIds != null && !chauffeurIds.isEmpty()) {
-                var slotsJoin = root.join("chauffeurSlots", jakarta.persistence.criteria.JoinType.LEFT);
-                predicates.add(slotsJoin.get("chauffeur").get("id").in(chauffeurIds));
-            }
-
-            if (dateDebut != null && !dateDebut.isBlank()) {
-                java.time.LocalDateTime start = java.time.LocalDate.parse(dateDebut).atStartOfDay();
-                predicates.add(cb.greaterThanOrEqualTo(root.get("plannedDeparture"), start));
-            }
-
-            if (dateFin != null && !dateFin.isBlank()) {
-                java.time.LocalDateTime end = java.time.LocalDate.parse(dateFin).atTime(23, 59, 59);
-                predicates.add(cb.lessThanOrEqualTo(root.get("plannedDeparture"), end));
-            }
-
-            if (search != null && !search.isBlank()) {
-                String term = search.trim();
-                String searchLike = "%" + term.toLowerCase() + "%";
-
-                List<jakarta.persistence.criteria.Predicate> searchOrs = new ArrayList<>();
-
-                // Champs texte direct
-                searchOrs.add(cb.like(cb.lower(root.get("reference")), searchLike));
-                searchOrs.add(cb.like(cb.lower(root.get("title")), searchLike));
-                searchOrs.add(cb.like(cb.lower(root.get("departureLocation")), searchLike));
-                searchOrs.add(cb.like(cb.lower(root.get("arrivalLocation")), searchLike));
-
-                // Recherche partielle sur les tarifs (revenue & commission)
-                searchOrs.add(cb.like(root.get("revenue").as(String.class), searchLike));
-                searchOrs.add(cb.like(root.get("montantCommission").as(String.class), searchLike));
-
-                // Recherche numérique exacte si la saisie est un nombre (ex: 25, 250, 225.5)
-                try {
-                    java.math.BigDecimal searchNum = new java.math.BigDecimal(term.replace(",", "."));
-                    searchOrs.add(cb.equal(root.get("revenue"), searchNum));
-                    searchOrs.add(cb.equal(root.get("montantCommission"), searchNum));
-                } catch (Exception ignored) {
-                }
-
-                // Recherche sur nom de partenaire
-                try {
-                    var partnerJoin = root.join("partenaire", jakarta.persistence.criteria.JoinType.LEFT);
-                    searchOrs.add(cb.like(cb.lower(partnerJoin.get("nom")), searchLike));
-                } catch (Exception ignored) {
-                }
-
-                // Recherche sur nom/prénom de chauffeur
-                try {
-                    var slotsSearchJoin = root.join("chauffeurSlots", jakarta.persistence.criteria.JoinType.LEFT);
-                    var chauffeurSearchJoin = slotsSearchJoin.join("chauffeur", jakarta.persistence.criteria.JoinType.LEFT);
-                    searchOrs.add(cb.like(cb.lower(chauffeurSearchJoin.get("nom")), searchLike));
-                    searchOrs.add(cb.like(cb.lower(chauffeurSearchJoin.get("prenom")), searchLike));
-                } catch (Exception ignored) {
-                }
-
-                predicates.add(cb.or(searchOrs.toArray(new jakarta.persistence.criteria.Predicate[0])));
-            }
-
-            if (query != null) {
-                query.distinct(true);
-            }
-
+            List<jakarta.persistence.criteria.Predicate> predicates = buildMissionPredicates(
+                    root, query, cb, statut, modeExecution, chauffeurIds, vehiculeIds, dateDebut, dateFin, search);
             return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
         };
 
-        log.info("Récupération paginée et filtrée de toutes les missions");
-        return missionRepository.findAll(spec, pageable).map(mapper::toResponse);
+        log.debug("Récupération paginée et filtrée des missions (page={}, size={})",
+                effectivePageable.getPageNumber(), effectivePageable.getPageSize());
+        Page<Mission> page = missionRepository.findAll(spec, effectivePageable);
+        if (page.isEmpty()) {
+            return Page.empty(effectivePageable);
+        }
+
+        List<Long> ids = page.getContent().stream().map(Mission::getId).toList();
+        entityManager.clear();
+        java.util.Map<Long, Mission> hydratedById = missionRepository.findAllWithAssociationsByIdIn(ids).stream()
+                .collect(java.util.stream.Collectors.toMap(Mission::getId, java.util.function.Function.identity()));
+
+        return page.map(m -> mapper.toResponse(hydratedById.getOrDefault(m.getId(), m)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MissionSummaryResponse getSummary(
+            Mission.StatutMission statut,
+            String modeExecution,
+            List<Long> chauffeurIds,
+            List<Long> vehiculeIds,
+            String dateDebut,
+            String dateFin,
+            String search
+    ) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (!estGestion(auth)) {
+            throw new AccessDeniedException("Accès réservé aux rôles de gestion.");
+        }
+
+        jakarta.persistence.criteria.CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        jakarta.persistence.criteria.CriteriaQuery<jakarta.persistence.Tuple> cq = cb.createTupleQuery();
+        jakarta.persistence.criteria.Root<Mission> root = cq.from(Mission.class);
+
+        List<jakarta.persistence.criteria.Predicate> predicates = buildMissionPredicates(
+                root, cq, cb, statut, modeExecution, chauffeurIds, vehiculeIds, dateDebut, dateFin, search);
+
+        jakarta.persistence.criteria.Expression<java.math.BigDecimal> netCase = cb.<java.math.BigDecimal>selectCase()
+                .when(
+                        root.get("modeExecution").in(
+                                com.transport.tms.domain.enums.ModeExecution.SUBCONTRACTED,
+                                com.transport.tms.domain.enums.ModeExecution.PARTNER_MISSION),
+                        cb.coalesce(root.get("montantCommission"), java.math.BigDecimal.ZERO)
+                )
+                .otherwise(java.math.BigDecimal.ZERO);
+
+        cq.multiselect(
+                cb.coalesce(cb.sum(root.get("revenue")), java.math.BigDecimal.ZERO).alias("totalRevenue"),
+                cb.coalesce(cb.sum(netCase), java.math.BigDecimal.ZERO).alias("totalNet"),
+                cb.coalesce(cb.sum(root.get("totalCost")), java.math.BigDecimal.ZERO).alias("totalCost"),
+                cb.coalesce(cb.sum(root.get("fuelCost")), java.math.BigDecimal.ZERO).alias("totalFuel"),
+                cb.coalesce(cb.sum(root.get("tollCost")), java.math.BigDecimal.ZERO).alias("totalToll"),
+                cb.coalesce(cb.sum(root.get("otherExpenses")), java.math.BigDecimal.ZERO).alias("totalOtherExpenses"),
+                cb.count(root).alias("totalCount")
+        );
+
+        if (!predicates.isEmpty()) {
+            cq.where(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        }
+
+        jakarta.persistence.Tuple tuple = entityManager.createQuery(cq).getSingleResult();
+        return MissionSummaryResponse.builder()
+                .totalRevenue(tuple.get("totalRevenue", java.math.BigDecimal.class))
+                .totalNet(tuple.get("totalNet", java.math.BigDecimal.class))
+                .totalCost(tuple.get("totalCost", java.math.BigDecimal.class))
+                .totalFuel(tuple.get("totalFuel", java.math.BigDecimal.class))
+                .totalToll(tuple.get("totalToll", java.math.BigDecimal.class))
+                .totalOtherExpenses(tuple.get("totalOtherExpenses", java.math.BigDecimal.class))
+                .totalCount(tuple.get("totalCount", Long.class))
+                .build();
     }
 
 
     @Override
     @Transactional(readOnly = true)
     public List<MissionResponse> findByVehicule(Long vehiculeId) {
-        return missionRepository.findByVehiculeIdOrderByPlannedDepartureDesc(vehiculeId)
+        return missionRepository.findByVehiculeWithAssociationsOrderByPlannedDepartureDesc(vehiculeId)
                 .stream().map(mapper::toResponse).toList();
     }
 
@@ -461,14 +560,14 @@ public class MissionServiceImpl implements MissionService {
             }
         }
 
-        return missionRepository.findByChauffeurSlotsChauffeurIdOrderByPlannedDepartureDesc(chauffeurId)
+        return missionRepository.findByChauffeurWithAssociationsOrderByPlannedDepartureDesc(chauffeurId)
                 .stream().map(mapper::toResponse).toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<MissionResponse> findEnCours() {
-        return missionRepository.findByStatut(Mission.StatutMission.IN_PROGRESS)
+        return missionRepository.findByStatutWithAssociations(Mission.StatutMission.IN_PROGRESS)
                 .stream().map(mapper::toResponse).toList();
     }
 
@@ -839,7 +938,7 @@ public class MissionServiceImpl implements MissionService {
 
         // Admin / SuperAdmin → toutes les missions
         if (estGestion(auth)) {
-            return missionRepository.findAll().stream()
+            return missionRepository.findAllWithAssociations().stream()
                     .map(mapper::toResponse).toList();
         }
 
@@ -848,7 +947,7 @@ public class MissionServiceImpl implements MissionService {
         Chauffeur chauffeur = chauffeurRepository.findByUtilisateurId(utilisateur.getId())
                 .orElseThrow(() -> new AccessDeniedException("Aucun profil chauffeur lié à cet utilisateur"));
 
-        return missionRepository.findByChauffeurSlotsChauffeurIdOrderByPlannedDepartureDesc(chauffeur.getId())
+        return missionRepository.findByChauffeurWithAssociationsOrderByPlannedDepartureDesc(chauffeur.getId())
                 .stream().map(mapper::toResponse).toList();
     }
 

@@ -4,6 +4,7 @@ import com.transport.tms.dto.fleet.request.DepenseMissionRequest;
 import com.transport.tms.dto.fleet.request.MissionRequest;
 import com.transport.tms.dto.fleet.response.DepenseMissionResponse;
 import com.transport.tms.dto.fleet.response.MissionResponse;
+import com.transport.tms.dto.fleet.response.MissionSummaryResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
@@ -22,6 +23,15 @@ public interface MissionService {
     MissionResponse findById(Long id);
     Page<MissionResponse> findAll(
             Pageable pageable,
+            com.transport.tms.domain.entity.fleet.Mission.StatutMission statut,
+            String modeExecution,
+            List<Long> chauffeurIds,
+            List<Long> vehiculeIds,
+            String dateDebut,
+            String dateFin,
+            String search
+    );
+    MissionSummaryResponse getSummary(
             com.transport.tms.domain.entity.fleet.Mission.StatutMission statut,
             String modeExecution,
             List<Long> chauffeurIds,

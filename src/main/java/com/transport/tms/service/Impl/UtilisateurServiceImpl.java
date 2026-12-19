@@ -71,6 +71,22 @@ public class UtilisateurServiceImpl implements UtilisateurService {
       return;
     }
 
+    // Si un chauffeur sans compte lié existe déjà avec le même email, le lier au lieu de créer un doublon
+    if (StringUtils.hasLength(savedUtilisateur.getEmail())) {
+      var existingUnlinked = chauffeurRepository
+              .findFirstByEmailIgnoreCaseAndUtilisateurIsNull(savedUtilisateur.getEmail().trim());
+      if (existingUnlinked.isPresent()) {
+        Chauffeur chauffeur = existingUnlinked.get();
+        chauffeur.setUtilisateur(savedUtilisateur);
+        Chauffeur linked = chauffeurRepository.save(chauffeur);
+        savedUtilisateur.setDriverId(linked.getId());
+        utilisateurRepository.save(savedUtilisateur);
+        log.info("🔗 Chauffeur existant ID: {} lié à l'utilisateur ID: {}",
+                linked.getId(), savedUtilisateur.getId());
+        return;
+      }
+    }
+
     log.info("🚚 Création du profil chauffeur pour l'utilisateur ID: {}", savedUtilisateur.getId());
 
     // Séparer fullName en prénom / nom (simple découpage sur le premier espace)
@@ -207,6 +223,17 @@ public class UtilisateurServiceImpl implements UtilisateurService {
     Utilisateur utilisateur = UtilisateurDto.toEntity(dto);
     Set<Roles> roles = manageRoles(dto.getRoles());
     utilisateur.setRoles(roles);
+
+    // Hériter l'entreprise de l'utilisateur connecté si non fournie dans le DTO
+    if (utilisateur.getEntreprise() == null) {
+      var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+      if (auth != null && auth.isAuthenticated() && auth.getName() != null) {
+        utilisateurRepository.findByEmail(auth.getName())
+                .or(() -> utilisateurRepository.findByUsername(auth.getName()))
+                .map(Utilisateur::getEntreprise)
+                .ifPresent(utilisateur::setEntreprise);
+      }
+    }
 
     // Sauvegarder
     Utilisateur savedUtilisateur = utilisateurRepository.save(utilisateur);

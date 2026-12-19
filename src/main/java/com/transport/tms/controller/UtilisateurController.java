@@ -35,14 +35,17 @@ public class UtilisateurController implements UtilisateurApi {
   @Override
   public List<UtilisateurDto> findByRole(String role, Long idEntreprise) {
     if (idEntreprise == null || idEntreprise == 0) {
-      // Récupérer l'entreprise de l'utilisateur connecté
-      String currentUserEmail = SecurityContextHolder.getContext().getAuthentication().getName();
-      try {
-        UtilisateurDto currentUser = utilisateurService.findByEmail(currentUserEmail);
-        if (currentUser != null && currentUser.getEntreprise() != null && currentUser.getEntreprise().getId() != null) {
-          return utilisateurService.findByRoleAndEntreprise(role, currentUser.getEntreprise().getId());
-        }
-      } catch (Exception ignored) {}
+      // Récupérer l'entreprise de l'utilisateur connecté (par email ou username)
+      var auth = SecurityContextHolder.getContext().getAuthentication();
+      String principalName = auth != null ? auth.getName() : null;
+      if (principalName != null) {
+        try {
+          UtilisateurDto currentUser = utilisateurService.findByEmail(principalName);
+          if (currentUser != null && currentUser.getEntreprise() != null && currentUser.getEntreprise().getId() != null) {
+            return utilisateurService.findByRoleAndEntreprise(role, currentUser.getEntreprise().getId());
+          }
+        } catch (Exception ignored) {}
+      }
       // Fallback : chercher dans toutes les entreprises si l'utilisateur connecté n'a pas d'entreprise (ex: super admin)
       return utilisateurService.findByRole(role);
     }

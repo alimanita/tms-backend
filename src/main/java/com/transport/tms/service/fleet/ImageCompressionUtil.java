@@ -5,6 +5,7 @@ import org.bytedeco.javacpp.BytePointer;
 import org.bytedeco.javacpp.IntPointer;
 import org.bytedeco.javacpp.indexer.FloatIndexer;
 import org.bytedeco.opencv.opencv_core.*;
+import org.bytedeco.opencv.opencv_imgproc.CLAHE;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -250,5 +251,188 @@ public class ImageCompressionUtil {
     private static void releaseAll(MatVector mv) {
         for (long i = 0; i < mv.size(); i++) mv.get(i).release();
         // MatVector n'a pas de release() dans JavaCV 1.5.10, le GC s'en charge
+    }
+
+    // =========================================================================
+    // PRETRAITEMENT OCR : EXIF, ROTATION, REDIMENSIONNEMENT, CONTRASTE
+    // =========================================================================
+
+    /**
+     * Décode une image (en appliquant automatiquement l'orientation EXIF via OpenCV),
+     * ajuste sa résolution pour une lecture OCR optimale (entre 1000px et 2000px)
+     * et la ré-encode en JPEG haute qualité.
+     */
+    public static byte[] prepareForOcr(byte[] rawBytes) {
+        if (rawBytes == null || rawBytes.length == 0) {
+            return rawBytes;
+        }
+        Mat buf = new Mat(1, rawBytes.length, CV_8U);
+        buf.data().put(rawBytes, 0, rawBytes.length);
+        Mat img = imdecode(buf, IMREAD_COLOR);
+        buf.release();
+
+        if (img == null || img.empty()) {
+            return rawBytes;
+        }
+
+        try {
+            Mat resized = normalizeResolutionForOcr(img);
+            try {
+                return encodeJpeg(resized, 92);
+            } finally {
+                if (resized != img) {
+                    resized.release();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Echec prepareForOcr, utilisation de l'image brute: {}", e.getMessage());
+            return rawBytes;
+        } finally {
+            img.release();
+        }
+    }
+
+    /**
+     * Pivote l'image de 90, 180 ou 270 degrés dans le sens horaire.
+     */
+    public static byte[] rotateForOcr(byte[] imageBytes, int degreesClockwise) {
+        int normalized = ((degreesClockwise % 360) + 360) % 360;
+        if (normalized == 0 || imageBytes == null || imageBytes.length == 0) {
+            return imageBytes;
+        }
+
+        Mat buf = new Mat(1, imageBytes.length, CV_8U);
+        buf.data().put(imageBytes, 0, imageBytes.length);
+        Mat img = imdecode(buf, IMREAD_COLOR);
+        buf.release();
+
+        if (img == null || img.empty()) {
+            return imageBytes;
+        }
+
+        Mat rotated = new Mat();
+        try {
+            int rotateCode;
+            if (normalized == 90) {
+                rotateCode = ROTATE_90_CLOCKWISE;
+            } else if (normalized == 180) {
+                rotateCode = ROTATE_180;
+            } else if (normalized == 270) {
+                rotateCode = ROTATE_90_COUNTERCLOCKWISE;
+            } else {
+                return imageBytes;
+            }
+            rotate(img, rotated, rotateCode);
+            return encodeJpeg(rotated, 92);
+        } catch (Exception e) {
+            log.warn("Echec rotateForOcr ({}°): {}", degreesClockwise, e.getMessage());
+            return imageBytes;
+        } finally {
+            rotated.release();
+            img.release();
+        }
+    }
+
+    /**
+     * Améliore le contraste local (CLAHE sur la luminance Lab) et la netteté
+     * pour rendre les chiffres imprimés sur ticket thermique bien lisibles.
+     */
+    public static byte[] enhanceForOcr(byte[] imageBytes) {
+        if (imageBytes == null || imageBytes.length == 0) {
+            return imageBytes;
+        }
+
+        Mat buf = new Mat(1, imageBytes.length, CV_8U);
+        buf.data().put(imageBytes, 0, imageBytes.length);
+        Mat img = imdecode(buf, IMREAD_COLOR);
+        buf.release();
+
+        if (img == null || img.empty()) {
+            return imageBytes;
+        }
+
+        Mat lab = new Mat();
+        Mat enhancedLab = new Mat();
+        Mat enhancedBgr = new Mat();
+        Mat sharpened = new Mat();
+        Mat blurred = new Mat();
+        try {
+            cvtColor(img, lab, COLOR_BGR2Lab);
+            MatVector channels = new MatVector();
+            split(lab, channels);
+
+            Mat lChannel = channels.get(0);
+            Mat lEnhanced = new Mat();
+            CLAHE clahe = createCLAHE(2.0, new Size(8, 8));
+            clahe.apply(lChannel, lEnhanced);
+
+            MatVector merged = new MatVector(lEnhanced, channels.get(1), channels.get(2));
+            merge(merged, enhancedLab);
+            cvtColor(enhancedLab, enhancedBgr, COLOR_Lab2BGR);
+
+            // Netteté légère (unsharp mask) pour préciser les chiffres 5/6/8/4
+            GaussianBlur(enhancedBgr, blurred, new Size(0, 0), 1.2);
+            addWeighted(enhancedBgr, 1.35, blurred, -0.35, 0, sharpened);
+
+            byte[] out = encodeJpeg(sharpened, 94);
+
+            lEnhanced.release();
+            clahe.close();
+            releaseAll(channels);
+            return out;
+        } catch (Exception e) {
+            log.warn("Echec enhanceForOcr, conservation de l'image d'origine: {}", e.getMessage());
+            return imageBytes;
+        } finally {
+            blurred.release();
+            sharpened.release();
+            enhancedBgr.release();
+            enhancedLab.release();
+            lab.release();
+            img.release();
+        }
+    }
+
+    private static Mat normalizeResolutionForOcr(Mat img) {
+        int w = img.cols();
+        int h = img.rows();
+        int maxDim = Math.max(w, h);
+
+        double scale = 1.0;
+        int interp = INTER_AREA;
+        if (maxDim > 2000) {
+            scale = 2000.0 / maxDim;
+            interp = INTER_AREA;
+        } else if (maxDim < 1100) {
+            scale = Math.min(2.0, 1400.0 / maxDim);
+            interp = INTER_CUBIC;
+        }
+
+        if (Math.abs(scale - 1.0) < 0.05) {
+            return img;
+        }
+
+        int newW = Math.max(1, (int) Math.round(w * scale));
+        int newH = Math.max(1, (int) Math.round(h * scale));
+        Mat resized = new Mat();
+        resize(img, resized, new Size(newW, newH), 0, 0, interp);
+        return resized;
+    }
+
+    private static byte[] encodeJpeg(Mat img, int quality) throws IOException {
+        IntPointer params = new IntPointer(new int[]{ IMWRITE_JPEG_QUALITY, quality });
+        BytePointer buffer = new BytePointer();
+        try {
+            boolean ok = imencode(".jpg", img, buffer, params);
+            if (!ok) {
+                throw new IOException("Encodage JPEG echoue");
+            }
+            byte[] bytes = new byte[(int) buffer.limit()];
+            buffer.get(bytes);
+            return bytes;
+        } finally {
+            buffer.close();
+            params.close();
+        }
     }
 }

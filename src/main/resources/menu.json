@@ -28,6 +28,20 @@
       }
     },
     {
+      "route": "/external-apps",
+      "name": "Applications externes",
+      "type": "link",
+      "icon": "open_in_browser",
+      "permissions": {
+        "only": [
+          "ADMIN",
+          "SUPERADMIN",
+          "SUPER_ADMIN",
+          "MANAGER"
+        ]
+      }
+    },
+    {
       "route": "fleet",
       "name": "Gestion Flotte",
       "type": "sub",

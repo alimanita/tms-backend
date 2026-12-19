@@ -24,19 +24,19 @@ public interface UtilisateurRepository extends JpaRepository<Utilisateur, Long> 
   @Query("""
         SELECT DISTINCT u FROM Utilisateur u
         JOIN u.roles r
-        WHERE (r.roleName = :role
-        OR r.roleName = CONCAT('ROLE_', :role)
-        OR r.roleName = SUBSTRING(:role, 6))
-        AND u.entreprise.id = :idEntreprise
+        WHERE (UPPER(r.roleName) = UPPER(:role)
+        OR UPPER(r.roleName) = UPPER(CONCAT('ROLE_', :role))
+        OR UPPER(r.roleName) = UPPER(SUBSTRING(:role, 6)))
+        AND (u.entreprise.id = :idEntreprise OR u.entreprise IS NULL)
         """)
   List<Utilisateur> findByRoleAndEntreprise(@Param("role") String role, @Param("idEntreprise") Long idEntreprise);
 
   @Query("""
         SELECT DISTINCT u FROM Utilisateur u
         JOIN u.roles r
-        WHERE (r.roleName = :role
-        OR r.roleName = CONCAT('ROLE_', :role)
-        OR r.roleName = SUBSTRING(:role, 6))
+        WHERE UPPER(r.roleName) = UPPER(:role)
+        OR UPPER(r.roleName) = UPPER(CONCAT('ROLE_', :role))
+        OR UPPER(r.roleName) = UPPER(SUBSTRING(:role, 6))
         """)
   List<Utilisateur> findByRole(@Param("role") String role);
 

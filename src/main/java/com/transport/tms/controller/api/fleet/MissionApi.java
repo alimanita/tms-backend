@@ -6,6 +6,7 @@ import com.transport.tms.dto.fleet.request.DepenseMissionRequest;
 import com.transport.tms.dto.fleet.request.MissionRequest;
 import com.transport.tms.dto.fleet.response.DepenseMissionResponse;
 import com.transport.tms.dto.fleet.response.MissionResponse;
+import com.transport.tms.dto.fleet.response.MissionSummaryResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +20,17 @@ public interface MissionApi {
     @GetMapping
     ResponseEntity<Page<MissionResponse>> findAll(
             Pageable pageable,
+            @RequestParam(required = false) com.transport.tms.domain.entity.fleet.Mission.StatutMission statut,
+            @RequestParam(required = false) String modeExecution,
+            @RequestParam(required = false) List<Long> chauffeurIds,
+            @RequestParam(required = false) List<Long> vehiculeIds,
+            @RequestParam(required = false) String dateDebut,
+            @RequestParam(required = false) String dateFin,
+            @RequestParam(required = false) String search
+    );
+
+    @GetMapping("/summary")
+    ResponseEntity<MissionSummaryResponse> getSummary(
             @RequestParam(required = false) com.transport.tms.domain.entity.fleet.Mission.StatutMission statut,
             @RequestParam(required = false) String modeExecution,
             @RequestParam(required = false) List<Long> chauffeurIds,

@@ -20,6 +20,8 @@ public interface ChauffeurRepository extends JpaRepository<Chauffeur, Long> {
 
     Optional<Chauffeur> findByUtilisateurId(Long idUtilisateur);
 
+    Optional<Chauffeur> findFirstByEmailIgnoreCaseAndUtilisateurIsNull(String email);
+
     boolean existsByCin(String cin);
 
     Page<Chauffeur> findByActifTrue(Pageable pageable);

@@ -8,6 +8,7 @@ import com.transport.tms.dto.fleet.response.ChauffeurResponse;
 
 import com.transport.tms.exception.ErrorCodes;
 import com.transport.tms.repository.UtilisateurRepository;
+import com.transport.tms.repository.fleet.ChauffeurRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 public class ChauffeurMapper {
 
     private final UtilisateurRepository utilisateurRepository;
+    private final ChauffeurRepository chauffeurRepository;
 
     public Chauffeur toEntity(ChauffeurRequest request) {
         if (request == null) {
@@ -171,7 +173,16 @@ public class ChauffeurMapper {
         }
         Utilisateur utilisateur = utilisateurRepository.findById(idUtilisateur)
                 .orElseThrow(() -> new EntityNotFoundException(
-                ));
+                        "Utilisateur introuvable avec l'ID: " + idUtilisateur));
+
+        // Éviter la violation de contrainte d'unicité si l'utilisateur est déjà lié à un autre chauffeur
+        chauffeurRepository.findByUtilisateurId(idUtilisateur).ifPresent(existing -> {
+            if (chauffeur.getId() == null || !existing.getId().equals(chauffeur.getId())) {
+                existing.setUtilisateur(null);
+                chauffeurRepository.saveAndFlush(existing);
+            }
+        });
+
         chauffeur.setUtilisateur(utilisateur);
     }
 }

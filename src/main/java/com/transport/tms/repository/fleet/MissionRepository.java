@@ -252,5 +252,59 @@ public interface MissionRepository extends JpaRepository<Mission, Long>, JpaSpec
     @org.springframework.data.jpa.repository.Modifying
     @Query(value = "DELETE FROM mission_chauffeur WHERE mission_id = :missionId", nativeQuery = true)
     void deleteMissionChauffeurNative(@Param("missionId") Long missionId);
+
+    @Query("""
+        SELECT DISTINCT m FROM Mission m
+        LEFT JOIN FETCH m.vehicule
+        LEFT JOIN FETCH m.partenaire
+        LEFT JOIN FETCH m.chauffeurSlots cs
+        LEFT JOIN FETCH cs.chauffeur
+        WHERE m.id IN :ids
+        """)
+    List<Mission> findAllWithAssociationsByIdIn(@Param("ids") List<Long> ids);
+
+    @Query("""
+        SELECT DISTINCT m FROM Mission m
+        LEFT JOIN FETCH m.vehicule
+        LEFT JOIN FETCH m.partenaire
+        LEFT JOIN FETCH m.chauffeurSlots cs
+        LEFT JOIN FETCH cs.chauffeur
+        ORDER BY m.plannedDeparture DESC
+        """)
+    List<Mission> findAllWithAssociations();
+
+    @Query("""
+        SELECT DISTINCT m FROM Mission m
+        LEFT JOIN FETCH m.vehicule
+        LEFT JOIN FETCH m.partenaire
+        LEFT JOIN FETCH m.chauffeurSlots cs
+        LEFT JOIN FETCH cs.chauffeur
+        WHERE EXISTS (
+            SELECT 1 FROM m.chauffeurSlots s WHERE s.chauffeur.id = :chauffeurId
+        )
+        ORDER BY m.plannedDeparture DESC
+        """)
+    List<Mission> findByChauffeurWithAssociationsOrderByPlannedDepartureDesc(@Param("chauffeurId") Long chauffeurId);
+
+    @Query("""
+        SELECT DISTINCT m FROM Mission m
+        LEFT JOIN FETCH m.vehicule
+        LEFT JOIN FETCH m.partenaire
+        LEFT JOIN FETCH m.chauffeurSlots cs
+        LEFT JOIN FETCH cs.chauffeur
+        WHERE m.vehicule.id = :vehiculeId
+        ORDER BY m.plannedDeparture DESC
+        """)
+    List<Mission> findByVehiculeWithAssociationsOrderByPlannedDepartureDesc(@Param("vehiculeId") Long vehiculeId);
+
+    @Query("""
+        SELECT DISTINCT m FROM Mission m
+        LEFT JOIN FETCH m.vehicule
+        LEFT JOIN FETCH m.partenaire
+        LEFT JOIN FETCH m.chauffeurSlots cs
+        LEFT JOIN FETCH cs.chauffeur
+        WHERE m.statut = :statut
+        """)
+    List<Mission> findByStatutWithAssociations(@Param("statut") Mission.StatutMission statut);
 }
 
