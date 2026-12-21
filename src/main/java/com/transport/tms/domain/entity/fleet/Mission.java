@@ -108,6 +108,9 @@ public class Mission {
     @Column(name = "mileage_at_return", precision = 12, scale = 2)
     private BigDecimal mileageAtReturn;
 
+    @Column(name = "distance_prevue_km", precision = 12, scale = 2)
+    private BigDecimal distancePrevueKm;
+
     @Column(name = "fuel_cost", precision = 15, scale = 2)
     private BigDecimal fuelCost;
 

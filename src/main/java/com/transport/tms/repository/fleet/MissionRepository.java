@@ -306,5 +306,30 @@ public interface MissionRepository extends JpaRepository<Mission, Long>, JpaSpec
         WHERE m.statut = :statut
         """)
     List<Mission> findByStatutWithAssociations(@Param("statut") Mission.StatutMission statut);
+
+    @Query("""
+        SELECT m FROM Mission m
+        WHERE m.vehicule.id = :vehiculeId
+        AND m.statut <> com.transport.tms.domain.entity.fleet.Mission.StatutMission.CANCELLED
+        AND COALESCE(m.actualDeparture, m.plannedDeparture) <= :fin
+        AND COALESCE(m.actualReturn, m.plannedReturn, m.actualDeparture, m.plannedDeparture) >= :debut
+        ORDER BY COALESCE(m.actualDeparture, m.plannedDeparture) ASC
+        """)
+    List<Mission> findByVehiculeOverlapPeriod(
+            @Param("vehiculeId") Long vehiculeId,
+            @Param("debut") LocalDateTime debut,
+            @Param("fin") LocalDateTime fin);
+
+    @Query("""
+        SELECT m FROM Mission m
+        LEFT JOIN FETCH m.vehicule
+        WHERE m.vehicule IS NOT NULL
+        AND m.statut <> com.transport.tms.domain.entity.fleet.Mission.StatutMission.CANCELLED
+        AND COALESCE(m.actualDeparture, m.plannedDeparture) <= :fin
+        AND COALESCE(m.actualReturn, m.plannedReturn, m.actualDeparture, m.plannedDeparture) >= :debut
+        """)
+    List<Mission> findAllWithVehiculeOverlapPeriod(
+            @Param("debut") LocalDateTime debut,
+            @Param("fin") LocalDateTime fin);
 }
 

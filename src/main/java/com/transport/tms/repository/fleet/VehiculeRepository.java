@@ -21,6 +21,7 @@ public interface VehiculeRepository extends JpaRepository<Vehicule, Long> {
     Page<Vehicule> findByActifTrue(Pageable pageable);
     List<Vehicule> findByStatutAndActifTrue(StatutVehicule statut);
     List<Vehicule> findByStatutAndActifTrueOrderByReferenceAsc(StatutVehicule statut);
+    List<Vehicule> findByActifTrueOrderByImmatriculationAsc();
     long countByActifTrue();
     Page<Vehicule> findByChauffeurAffecteId(Long chauffeurId, Pageable pageable);
 

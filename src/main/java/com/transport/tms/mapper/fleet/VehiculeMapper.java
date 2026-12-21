@@ -18,6 +18,7 @@ public class VehiculeMapper {
         vehicule.setModele(request.modele());
         vehicule.setAnnee(request.annee());
         vehicule.setTypeCarburant(request.typeCarburant());
+        vehicule.setCategorie(request.categorie());
         vehicule.setKilometrageActuel(request.kilometrageActuel());
         vehicule.setCapaciteReservoir(request.capaciteReservoir());
         vehicule.setStatut(StatutVehicule.DISPONIBLE);
@@ -32,6 +33,7 @@ public class VehiculeMapper {
         vehicule.setModele(request.modele());
         vehicule.setAnnee(request.annee());
         vehicule.setTypeCarburant(request.typeCarburant());
+        vehicule.setCategorie(request.categorie());
         vehicule.setCapaciteReservoir(request.capaciteReservoir());
     }
 
@@ -50,6 +52,7 @@ public class VehiculeMapper {
                 vehicule.getModele(),
                 vehicule.getAnnee(),
                 vehicule.getTypeCarburant(),
+                vehicule.getCategorie(),
                 vehicule.getStatut(),
                 vehicule.getKilometrageActuel(),
                 vehicule.getCapaciteReservoir(),

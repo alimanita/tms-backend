@@ -24,6 +24,7 @@ public class MissionMapper {
         mission.setCargoDescription(request.cargoDescription());
         mission.setCargoWeight(request.cargoWeight());
         mission.setNotes(request.notes());
+        mission.setDistancePrevueKm(request.distancePrevueKm());
         mission.setRevenue(request.revenue());
         return mission;
     }
@@ -39,6 +40,7 @@ public class MissionMapper {
         mission.setCargoDescription(request.cargoDescription());
         mission.setCargoWeight(request.cargoWeight());
         mission.setNotes(request.notes());
+        mission.setDistancePrevueKm(request.distancePrevueKm());
         mission.setRevenue(request.revenue());
     }
 
@@ -108,6 +110,7 @@ public class MissionMapper {
                 mission.getCargoWeight(),
                 mission.getMileageAtDeparture(),
                 mission.getMileageAtReturn(),
+                mission.getDistancePrevueKm(),
                 mission.getTotalKm(),
                 mission.getFuelCost(),
                 mission.getTollCost(),

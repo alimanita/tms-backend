@@ -38,6 +38,7 @@ public record MissionResponse(
     BigDecimal cargoWeight,
     BigDecimal mileageAtDeparture,
     BigDecimal mileageAtReturn,
+    BigDecimal distancePrevueKm,
     BigDecimal totalKm,
     BigDecimal fuelCost,
     BigDecimal tollCost,

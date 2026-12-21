@@ -73,6 +73,8 @@ public class SecurityConfig {
                         .hasAnyRole("SUPER_ADMIN", "MANAGER", "CHAUFFEUR", "COMPTABLE")
                         .requestMatchers("/api/v1/fleet/peages/**")
                         .hasAnyRole("SUPER_ADMIN", "MANAGER", "CHAUFFEUR", "COMPTABLE")
+                        .requestMatchers("/api/v1/fleet/rapports/consommation/**")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "MANAGER")
                         .requestMatchers("/api/v1/fleet/rapports/**")
                         .hasAnyRole("SUPER_ADMIN")
                         .requestMatchers(

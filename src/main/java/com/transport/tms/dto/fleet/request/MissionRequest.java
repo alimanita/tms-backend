@@ -45,5 +45,8 @@ public record MissionRequest(
     String notes,
 
     @DecimalMin(value = "0.0")
+    BigDecimal distancePrevueKm,
+
+    @DecimalMin(value = "0.0")
     BigDecimal revenue
 ) {}

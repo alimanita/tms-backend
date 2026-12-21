@@ -1,5 +1,6 @@
 package com.transport.tms.dto.fleet.request;
 
+import com.transport.tms.domain.enums.CategorieVehicule;
 import com.transport.tms.domain.enums.TypeCarburant;
 import jakarta.validation.constraints.NotBlank;
 
@@ -19,6 +20,7 @@ public record VehiculeRequest(
         Integer annee,
 
         TypeCarburant typeCarburant,
+        CategorieVehicule categorie,
 
         BigDecimal kilometrageActuel,   // ✅
         BigDecimal capaciteReservoir,

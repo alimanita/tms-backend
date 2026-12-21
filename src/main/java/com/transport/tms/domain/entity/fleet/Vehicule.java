@@ -1,5 +1,6 @@
 package com.transport.tms.domain.entity.fleet;
 
+import com.transport.tms.domain.enums.CategorieVehicule;
 import com.transport.tms.domain.enums.StatutVehicule;
 import com.transport.tms.domain.enums.TypeCarburant;
 import jakarta.persistence.*;
@@ -43,6 +44,10 @@ public class Vehicule {
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
     private TypeCarburant typeCarburant;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 30)
+    private CategorieVehicule categorie;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)

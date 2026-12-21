@@ -195,6 +195,15 @@ public interface PleinCarburantRepository extends JpaRepository<PleinCarburant, 
     List<PleinCarburant> findByVehiculeIdAndFillingDateBetweenOrderByFillingDateDesc(
             Long vehiculeId, LocalDateTime debut, LocalDateTime fin);
 
+    List<PleinCarburant> findByVehiculeIdAndFillingDateBetweenOrderByFillingDateAsc(
+            Long vehiculeId, LocalDateTime debut, LocalDateTime fin);
+
+    Optional<PleinCarburant> findTopByVehiculeIdAndFillingDateLessThanEqualOrderByFillingDateDesc(
+            Long vehiculeId, LocalDateTime date);
+
+    List<PleinCarburant> findByFillingDateBetweenOrderByFillingDateAsc(
+            LocalDateTime debut, LocalDateTime fin);
+
     // Stats pour le dashboard chauffeur
     long countByChauffeurIdAndFillingDateBetween(
             Long chauffeurId, LocalDateTime debut, LocalDateTime fin);
